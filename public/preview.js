@@ -1,28 +1,41 @@
+/* ============================================================
+   OuiNav · 界面预览逻辑（本地假数据，不写入服务器）
+   ============================================================ */
+
 const THEME_STORAGE_KEY = "ouinav-theme";
 const LONG_PRESS_DELAY_MS = 260;
 const DRAG_CANCEL_DISTANCE = 8;
+const ICON_MAX_SIZE = 112;
+const STAGGER_CAP = 12;
 
 const state = {
   links: [
     {
       id: "1",
-      name: "编程",
-      description: "sk******kq",
-      url: "https://example.com/programming",
+      name: "Grafana",
+      description: "监控大盘与资源趋势",
+      url: "https://grafana.example.com",
       icon: "",
     },
     {
       id: "2",
-      name: "vercel",
-      description: "sk******Zk",
-      url: "https://vercel.com",
+      name: "VPS 面板",
+      description: "服务器运维与状态查看",
+      url: "https://panel.example.com",
       icon: "",
     },
     {
       id: "3",
-      name: "API 密钥",
-      description: "sk******TJ",
-      url: "https://example.com/api",
+      name: "Uptime Kuma",
+      description: "服务可用性监测与告警通知",
+      url: "https://uptime.example.com",
+      icon: "",
+    },
+    {
+      id: "4",
+      name: "Vaultwarden",
+      description: "自托管密码管理器",
+      url: "https://vault.example.com",
       icon: "",
     },
   ],
@@ -40,15 +53,19 @@ const elements = {
   serviceGrid: document.querySelector("#serviceGrid"),
   emptyState: document.querySelector("#emptyState"),
   cardTemplate: document.querySelector("#serviceCardTemplate"),
+  addCardTemplate: document.querySelector("#addCardTemplate"),
   openCreateButton: document.querySelector("#openCreateButton"),
+  emptyCreateButton: document.querySelector("#emptyCreateButton"),
   createModal: document.querySelector("#createModal"),
   closeCreateButton: document.querySelector("#closeCreateButton"),
+  cancelCreateButton: document.querySelector("#cancelCreateButton"),
   createForm: document.querySelector("#createForm"),
   createSubmit: document.querySelector("#createSubmit"),
   createError: document.querySelector("#createError"),
   editingIdInput: document.querySelector("#editingIdInput"),
   createTitle: document.querySelector("#createTitle"),
   iconInput: document.querySelector("#iconInput"),
+  iconFileName: document.querySelector("#iconFileName"),
   iconPreview: document.querySelector("#iconPreview"),
   iconPreviewImage: document.querySelector("#iconPreviewImage"),
   iconPreviewText: document.querySelector("#iconPreviewText"),
@@ -67,10 +84,42 @@ function bindEvents() {
   elements.themeToggleButton.addEventListener("click", handleThemeToggle);
   elements.logoutButton.addEventListener("click", () => window.alert("预览页不需要登录。"));
   elements.openCreateButton.addEventListener("click", openCreateModal);
+  elements.emptyCreateButton.addEventListener("click", openCreateModal);
   elements.closeCreateButton.addEventListener("click", closeCreateModal);
+  elements.cancelCreateButton.addEventListener("click", closeCreateModal);
   elements.createForm.addEventListener("submit", handleCreateSubmit);
   elements.iconInput.addEventListener("change", handleIconChange);
+  document.addEventListener("keydown", handleGlobalKeydown);
 }
+
+function handleGlobalKeydown(event) {
+  if (event.key === "Escape" && !elements.createModal.classList.contains("hidden")) {
+    closeCreateModal();
+  }
+}
+
+/* ------------------------------ 主题 ------------------------------ */
+
+function initializeTheme() {
+  const storedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  applyTheme(storedTheme || (prefersDark ? "dark" : "light"));
+}
+
+function handleThemeToggle() {
+  const nextTheme = state.theme === "light" ? "dark" : "light";
+  applyTheme(nextTheme);
+  localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
+}
+
+function applyTheme(theme) {
+  state.theme = theme;
+  document.documentElement.dataset.theme = theme;
+  elements.themeIconSun.classList.toggle("hidden", theme !== "light");
+  elements.themeIconMoon.classList.toggle("hidden", theme !== "dark");
+}
+
+/* ------------------------------ 渲染 ------------------------------ */
 
 function renderLinks() {
   elements.serviceGrid.replaceChildren();
@@ -84,41 +133,73 @@ function renderLinks() {
   const fragment = document.createDocumentFragment();
 
   state.links.forEach((link, indexValue) => {
-    const card = elements.cardTemplate.content.firstElementChild.cloneNode(true);
-    const dragHandle = card.querySelector(".drag-handle");
-    const index = card.querySelector(".service-index");
-    const cardLink = card.querySelector(".service-main");
-    const title = card.querySelector(".service-title-text");
-    const description = card.querySelector("p");
-    const inlineIcon = card.querySelector(".service-inline-icon");
-    const inlineIconImage = card.querySelector(".service-inline-icon-image");
-    const editButton = card.querySelector(".edit-button");
-    const deleteButton = card.querySelector(".delete-button");
-
-    card.dataset.id = link.id;
-    index.textContent = `#${indexValue + 1}`;
-    cardLink.href = link.url;
-    title.textContent = link.name;
-    const normalizedDescription = String(link.description || "").trim();
-    description.textContent = normalizedDescription;
-    description.classList.toggle("hidden", !normalizedDescription);
-
-    if (link.icon) {
-      inlineIconImage.src = link.icon;
-      inlineIcon.classList.remove("hidden");
-    }
-
-    editButton.addEventListener("click", () => openEditModal(link));
-    deleteButton.addEventListener("click", () => handleDeleteLink(link.id));
-    initializeSortHandle(dragHandle, card, link.id);
-
-    fragment.append(card);
+    fragment.append(buildServiceCard(link, indexValue));
   });
+
+  const addTile = elements.addCardTemplate.content.firstElementChild.cloneNode(true);
+  addTile.style.setProperty("--stagger", Math.min(state.links.length, STAGGER_CAP));
+  addTile.addEventListener("click", openCreateModal);
+  fragment.append(addTile);
 
   elements.serviceGrid.append(fragment);
   elements.emptyState.classList.add("hidden");
   elements.serviceGrid.classList.remove("hidden");
 }
+
+function buildServiceCard(link, indexValue) {
+  const card = elements.cardTemplate.content.firstElementChild.cloneNode(true);
+  const dragHandle = card.querySelector(".drag-handle");
+  const index = card.querySelector(".service-index");
+  const cardLink = card.querySelector(".service-main");
+  const title = card.querySelector(".service-title");
+  const description = card.querySelector(".service-desc");
+  const domain = card.querySelector(".service-domain");
+  const iconImage = card.querySelector(".service-icon-image");
+  const iconLetter = card.querySelector(".service-icon-letter");
+  const editButton = card.querySelector(".edit-button");
+  const deleteButton = card.querySelector(".delete-button");
+
+  card.dataset.id = link.id;
+  card.style.setProperty("--stagger", Math.min(indexValue, STAGGER_CAP));
+  index.textContent = `#${String(indexValue + 1).padStart(2, "0")}`;
+  cardLink.href = link.url;
+  title.textContent = link.name;
+
+  const normalizedDescription = String(link.description || "").trim();
+  description.textContent = normalizedDescription;
+  description.classList.toggle("hidden", !normalizedDescription);
+
+  domain.textContent = extractHostname(link.url);
+
+  if (link.icon) {
+    iconImage.src = link.icon;
+    iconImage.classList.remove("hidden");
+    iconLetter.classList.add("hidden");
+  } else {
+    iconLetter.textContent = monogramOf(link.name);
+  }
+
+  editButton.addEventListener("click", () => openEditModal(link));
+  deleteButton.addEventListener("click", () => handleDeleteLink(link.id));
+  initializeSortHandle(dragHandle, card, link.id);
+
+  return card;
+}
+
+function extractHostname(url) {
+  try {
+    return new URL(url).hostname;
+  } catch (error) {
+    return "";
+  }
+}
+
+function monogramOf(name) {
+  const firstChar = String(name || "").trim().charAt(0);
+  return (firstChar || "•").toUpperCase();
+}
+
+/* ------------------------------ 新建 / 编辑 / 删除 ------------------------------ */
 
 function openCreateModal() {
   state.editingId = "";
@@ -139,6 +220,7 @@ function openEditModal(link) {
 
   if (link.icon) {
     renderIconPreview(link.icon);
+    elements.iconFileName.textContent = "当前已保存图标";
   } else {
     resetIconPreview();
   }
@@ -205,6 +287,8 @@ function handleDeleteLink(id) {
   renderLinks();
 }
 
+/* ------------------------------ 图标处理 ------------------------------ */
+
 async function handleIconChange(event) {
   const [file] = event.target.files || [];
 
@@ -214,31 +298,13 @@ async function handleIconChange(event) {
   }
 
   try {
-    state.pendingIconDataUrl = await imageFileToDataUrl(file, 112);
+    state.pendingIconDataUrl = await imageFileToDataUrl(file, ICON_MAX_SIZE);
     renderIconPreview(state.pendingIconDataUrl);
+    elements.iconFileName.textContent = file.name;
   } catch (error) {
     resetIconPreview();
     showError(elements.createError, "图标处理失败，请换一张图片再试。");
   }
-}
-
-function initializeTheme() {
-  const storedTheme = localStorage.getItem(THEME_STORAGE_KEY);
-  const prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  applyTheme(storedTheme || (prefersDark ? "dark" : "light"));
-}
-
-function handleThemeToggle() {
-  const nextTheme = state.theme === "light" ? "dark" : "light";
-  applyTheme(nextTheme);
-  localStorage.setItem(THEME_STORAGE_KEY, nextTheme);
-}
-
-function applyTheme(theme) {
-  state.theme = theme;
-  document.documentElement.dataset.theme = theme;
-  elements.themeIconSun.classList.toggle("hidden", theme !== "light");
-  elements.themeIconMoon.classList.toggle("hidden", theme !== "dark");
 }
 
 function resetIconPreview() {
@@ -247,6 +313,7 @@ function resetIconPreview() {
   elements.iconPreviewImage.src = "";
   elements.iconPreviewImage.classList.add("hidden");
   elements.iconPreviewText.classList.remove("hidden");
+  elements.iconFileName.textContent = "未选择文件";
 }
 
 function renderIconPreview(src) {
@@ -256,76 +323,7 @@ function renderIconPreview(src) {
   elements.iconPreviewText.classList.add("hidden");
 }
 
-function showError(node, message) {
-  node.textContent = message;
-  node.classList.remove("hidden");
-}
-
-function hideError(node) {
-  node.textContent = "";
-  node.classList.add("hidden");
-}
-
-async function imageFileToDataUrl(file, maxSize) {
-  const dataUrl = await readAsDataUrl(file);
-  const image = await loadImage(dataUrl);
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
-
-  if (!context) {
-    throw new Error("Canvas is not supported.");
-  }
-
-  const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
-  const width = Math.max(1, Math.round(image.width * scale));
-  const height = Math.max(1, Math.round(image.height * scale));
-
-  canvas.width = width;
-  canvas.height = height;
-  context.drawImage(image, 0, 0, width, height);
-
-  return canvas.toDataURL("image/webp", 0.86);
-}
-
-function readAsDataUrl(file) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("Read failed"));
-    reader.readAsDataURL(file);
-  });
-}
-
-function loadImage(src) {
-  return new Promise((resolve, reject) => {
-    const image = new Image();
-    image.onload = () => resolve(image);
-    image.onerror = () => reject(new Error("Image load failed"));
-    image.src = src;
-  });
-}
-
-async function cleanupLegacyServiceWorkers() {
-  if (!("serviceWorker" in navigator)) {
-    return;
-  }
-
-  try {
-    const registrations = await navigator.serviceWorker.getRegistrations();
-    await Promise.all(registrations.map((registration) => registration.unregister()));
-  } catch (error) {
-    console.error(error);
-  }
-
-  if ("caches" in window) {
-    try {
-      const cacheKeys = await caches.keys();
-      await Promise.all(cacheKeys.map((key) => caches.delete(key)));
-    } catch (error) {
-      console.error(error);
-    }
-  }
-}
+/* ------------------------------ 拖拽排序 ------------------------------ */
 
 function initializeSortHandle(handle, card, linkId) {
   handle.addEventListener("pointerdown", (pointerDownEvent) => {
@@ -504,4 +502,77 @@ function orderChanged(previousOrder, nextOrder) {
   }
 
   return previousOrder.some((id, index) => id !== nextOrder[index]);
+}
+
+/* ------------------------------ 工具函数 ------------------------------ */
+
+function showError(node, message) {
+  node.textContent = message;
+  node.classList.remove("hidden");
+}
+
+function hideError(node) {
+  node.textContent = "";
+  node.classList.add("hidden");
+}
+
+async function imageFileToDataUrl(file, maxSize) {
+  const dataUrl = await readAsDataUrl(file);
+  const image = await loadImage(dataUrl);
+  const canvas = document.createElement("canvas");
+  const context = canvas.getContext("2d");
+
+  if (!context) {
+    throw new Error("Canvas is not supported.");
+  }
+
+  const scale = Math.min(1, maxSize / Math.max(image.width, image.height));
+  const width = Math.max(1, Math.round(image.width * scale));
+  const height = Math.max(1, Math.round(image.height * scale));
+
+  canvas.width = width;
+  canvas.height = height;
+  context.drawImage(image, 0, 0, width, height);
+
+  return canvas.toDataURL("image/webp", 0.86);
+}
+
+function readAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Read failed"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => resolve(image);
+    image.onerror = () => reject(new Error("Image load failed"));
+    image.src = src;
+  });
+}
+
+async function cleanupLegacyServiceWorkers() {
+  if (!("serviceWorker" in navigator)) {
+    return;
+  }
+
+  try {
+    const registrations = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(registrations.map((registration) => registration.unregister()));
+  } catch (error) {
+    console.error(error);
+  }
+
+  if ("caches" in window) {
+    try {
+      const cacheKeys = await caches.keys();
+      await Promise.all(cacheKeys.map((key) => caches.delete(key)));
+    } catch (error) {
+      console.error(error);
+    }
+  }
 }
