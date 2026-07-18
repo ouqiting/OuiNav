@@ -57,9 +57,6 @@
         <path d="M9.9 5.15A10.6 10.6 0 0 1 12 5c6.5 0 10 7 10 7a17.4 17.4 0 0 1-2.16 3.19M6.61 6.61A16.9 16.9 0 0 0 2 12s3.5 7 10 7a9.9 9.9 0 0 0 5.39-1.61" />
         <path d="M9.88 9.88a3 3 0 0 0 4.24 4.24M3 3l18 18" />
       </symbol>
-      <symbol id="i-grip" viewBox="0 0 24 24">
-        <path d="M4 7h16M4 12h16M4 17h16" />
-      </symbol>
       <symbol id="i-arrow" viewBox="0 0 24 24">
         <path d="M7 17L17 7M9 7h8v8" />
       </symbol>
@@ -258,7 +255,7 @@
 
     <!-- 导航卡片模板 -->
     <template id="serviceCardTemplate">
-      <article class="service-card reveal">
+      <article class="service-card">
         <a class="service-main" target="_blank" rel="noreferrer noopener">
           <span class="service-icon">
             <img class="service-icon-image hidden" alt="" />
@@ -277,9 +274,6 @@
         </a>
         <span class="service-index"></span>
         <div class="service-actions">
-          <button class="icon-btn sm drag-handle" type="button" aria-label="长按拖动排序">
-            <svg class="icon" aria-hidden="true"><use href="#i-grip"></use></svg>
-          </button>
           <button class="icon-btn sm edit-button" type="button" aria-label="编辑">
             <svg class="icon" aria-hidden="true"><use href="#i-edit"></use></svg>
           </button>
@@ -292,7 +286,7 @@
 
     <!-- 新建卡片模板 -->
     <template id="addCardTemplate">
-      <button class="add-card reveal" type="button">
+      <button class="add-card" type="button">
         <span class="add-card-circle" aria-hidden="true">
           <svg class="icon"><use href="#i-plus"></use></svg>
         </span>

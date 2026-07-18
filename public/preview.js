@@ -3,8 +3,9 @@
    ============================================================ */
 
 const THEME_STORAGE_KEY = "ouinav-theme";
-const LONG_PRESS_DELAY_MS = 260;
-const DRAG_CANCEL_DISTANCE = 8;
+const DRAG_THRESHOLD = 4;
+const TOUCH_LONG_PRESS_MS = 300;
+const TOUCH_CANCEL_DISTANCE = 10;
 const ICON_MAX_SIZE = 112;
 const STAGGER_CAP = 12;
 
@@ -44,6 +45,8 @@ const state = {
   theme: "light",
   sortSession: null,
 };
+
+let firstRender = true;
 
 const elements = {
   themeToggleButton: document.querySelector("#themeToggleButton"),
@@ -127,28 +130,32 @@ function renderLinks() {
   if (!state.links.length) {
     elements.serviceGrid.classList.add("hidden");
     elements.emptyState.classList.remove("hidden");
+    firstRender = false;
     return;
   }
 
   const fragment = document.createDocumentFragment();
 
   state.links.forEach((link, indexValue) => {
-    fragment.append(buildServiceCard(link, indexValue));
+    fragment.append(buildServiceCard(link, indexValue, firstRender));
   });
 
   const addTile = elements.addCardTemplate.content.firstElementChild.cloneNode(true);
-  addTile.style.setProperty("--stagger", Math.min(state.links.length, STAGGER_CAP));
+  if (firstRender) {
+    addTile.classList.add("reveal");
+    addTile.style.setProperty("--stagger", Math.min(state.links.length, STAGGER_CAP));
+  }
   addTile.addEventListener("click", openCreateModal);
   fragment.append(addTile);
 
   elements.serviceGrid.append(fragment);
   elements.emptyState.classList.add("hidden");
   elements.serviceGrid.classList.remove("hidden");
+  firstRender = false;
 }
 
-function buildServiceCard(link, indexValue) {
+function buildServiceCard(link, indexValue, animate) {
   const card = elements.cardTemplate.content.firstElementChild.cloneNode(true);
-  const dragHandle = card.querySelector(".drag-handle");
   const index = card.querySelector(".service-index");
   const cardLink = card.querySelector(".service-main");
   const title = card.querySelector(".service-title");
@@ -160,7 +167,10 @@ function buildServiceCard(link, indexValue) {
   const deleteButton = card.querySelector(".delete-button");
 
   card.dataset.id = link.id;
-  card.style.setProperty("--stagger", Math.min(indexValue, STAGGER_CAP));
+  if (animate) {
+    card.classList.add("reveal");
+    card.style.setProperty("--stagger", Math.min(indexValue, STAGGER_CAP));
+  }
   index.textContent = `#${String(indexValue + 1).padStart(2, "0")}`;
   cardLink.href = link.url;
   title.textContent = link.name;
@@ -181,7 +191,7 @@ function buildServiceCard(link, indexValue) {
 
   editButton.addEventListener("click", () => openEditModal(link));
   deleteButton.addEventListener("click", () => handleDeleteLink(link.id));
-  initializeSortHandle(dragHandle, card, link.id);
+  attachDragHandler(card, link.id);
 
   return card;
 }
@@ -325,175 +335,270 @@ function renderIconPreview(src) {
 
 /* ------------------------------ 拖拽排序 ------------------------------ */
 
-function initializeSortHandle(handle, card, linkId) {
-  handle.addEventListener("pointerdown", (pointerDownEvent) => {
-    if (state.sortSession || pointerDownEvent.button === 2) {
+function attachDragHandler(card, linkId) {
+  card.addEventListener("pointerdown", (event) => onCardPointerDown(event, card, linkId));
+}
+
+function onCardPointerDown(event, card, linkId) {
+  if (state.sortSession || event.button === 2) {
+    return;
+  }
+
+  if (event.target.closest("button")) {
+    return;
+  }
+
+  const pointerId = event.pointerId;
+  const startX = event.clientX;
+  const startY = event.clientY;
+  const isTouch = event.pointerType === "touch";
+  let started = false;
+  let longPressTimer = 0;
+
+  const session = {
+    card,
+    linkId,
+    pointerId,
+    offsetX: 0,
+    offsetY: 0,
+    homeRect: null,
+    lastX: startX,
+    lastY: startY,
+    originalOrder: state.links.map((item) => item.id),
+  };
+
+  const onMove = (moveEvent) => {
+    if (moveEvent.pointerId !== pointerId) {
       return;
     }
 
-    pointerDownEvent.preventDefault();
+    session.lastX = moveEvent.clientX;
+    session.lastY = moveEvent.clientY;
 
-    let dragStarted = false;
-    const pointerId = pointerDownEvent.pointerId;
-    const startX = pointerDownEvent.clientX;
-    const startY = pointerDownEvent.clientY;
-    const timer = window.setTimeout(() => {
-      dragStarted = true;
-      startSorting(card, linkId, pointerDownEvent.clientX, pointerDownEvent.clientY);
-    }, LONG_PRESS_DELAY_MS);
+    if (!started) {
+      const movedX = Math.abs(moveEvent.clientX - startX);
+      const movedY = Math.abs(moveEvent.clientY - startY);
 
-    const cleanup = () => {
-      window.clearTimeout(timer);
-      window.removeEventListener("pointermove", handlePointerMove, true);
-      window.removeEventListener("pointerup", handlePointerUp, true);
-      window.removeEventListener("pointercancel", handlePointerCancel, true);
-    };
-
-    const handlePointerMove = (pointerMoveEvent) => {
-      if (pointerMoveEvent.pointerId !== pointerId) {
-        return;
-      }
-
-      if (!dragStarted) {
-        const movedX = Math.abs(pointerMoveEvent.clientX - startX);
-        const movedY = Math.abs(pointerMoveEvent.clientY - startY);
-
-        if (movedX > DRAG_CANCEL_DISTANCE || movedY > DRAG_CANCEL_DISTANCE) {
+      if (isTouch) {
+        // 触摸端靠长按启动；位移过大说明是滚动/滑动，放弃本次拖拽
+        if (movedX > TOUCH_CANCEL_DISTANCE || movedY > TOUCH_CANCEL_DISTANCE) {
           cleanup();
         }
-
         return;
       }
 
-      updateSorting(pointerMoveEvent.clientX, pointerMoveEvent.clientY);
-    };
-
-    const handlePointerUp = (pointerUpEvent) => {
-      if (pointerUpEvent.pointerId !== pointerId) {
+      if (movedX < DRAG_THRESHOLD && movedY < DRAG_THRESHOLD) {
         return;
       }
 
-      cleanup();
+      started = true;
+      beginDrag(session, moveEvent.clientX, moveEvent.clientY);
+    }
 
-      if (!dragStarted) {
-        return;
-      }
-
-      finishSorting();
-    };
-
-    const handlePointerCancel = () => {
-      cleanup();
-
-      if (dragStarted) {
-        cancelSorting();
-      }
-    };
-
-    window.addEventListener("pointermove", handlePointerMove, true);
-    window.addEventListener("pointerup", handlePointerUp, true);
-    window.addEventListener("pointercancel", handlePointerCancel, true);
-  });
-}
-
-function startSorting(card, linkId, clientX, clientY) {
-  const rect = card.getBoundingClientRect();
-  const placeholder = card.cloneNode(false);
-  placeholder.className = "service-card sorting-placeholder";
-  placeholder.style.height = `${rect.height}px`;
-  placeholder.dataset.id = linkId;
-
-  card.after(placeholder);
-  card.classList.add("dragging");
-  card.style.position = "fixed";
-  card.style.top = `${rect.top}px`;
-  card.style.left = `${rect.left}px`;
-  card.style.width = `${rect.width}px`;
-  card.style.pointerEvents = "none";
-  card.style.margin = "0";
-
-  state.sortSession = {
-    linkId,
-    card,
-    placeholder,
-    offsetX: clientX - rect.left,
-    offsetY: clientY - rect.top,
-    originalOrder: state.links.map((item) => item.id),
+    moveEvent.preventDefault();
+    updateDrag(session, moveEvent.clientX, moveEvent.clientY);
   };
+
+  const onUp = (upEvent) => {
+    if (upEvent.pointerId !== pointerId) {
+      return;
+    }
+
+    cleanup();
+
+    if (started) {
+      endDrag(session);
+      suppressNextClick(card);
+    }
+  };
+
+  const onCancel = () => {
+    cleanup();
+
+    if (started) {
+      cancelDrag(session);
+    }
+  };
+
+  const cleanup = () => {
+    window.clearTimeout(longPressTimer);
+    window.removeEventListener("pointermove", onMove, true);
+    window.removeEventListener("pointerup", onUp, true);
+    window.removeEventListener("pointercancel", onCancel, true);
+  };
+
+  window.addEventListener("pointermove", onMove, true);
+  window.addEventListener("pointerup", onUp, true);
+  window.addEventListener("pointercancel", onCancel, true);
+
+  if (isTouch) {
+    // 触摸端：长按 TOUCH_LONG_PRESS_MS 后才进入拖拽，此前的滑动手势留给页面滚动
+    longPressTimer = window.setTimeout(() => {
+      if (state.sortSession) {
+        return;
+      }
+
+      started = true;
+      beginDrag(session, session.lastX, session.lastY);
+      lockTouchScroll();
+    }, TOUCH_LONG_PRESS_MS);
+  }
 }
 
-function updateSorting(clientX, clientY) {
-  const session = state.sortSession;
-
-  if (!session) {
-    return;
-  }
-
-  session.card.style.top = `${clientY - session.offsetY}px`;
-  session.card.style.left = `${clientX - session.offsetX}px`;
-
-  const hovered = document.elementFromPoint(clientX, clientY)?.closest(".service-card");
-
-  if (!hovered || hovered === session.card || hovered === session.placeholder) {
-    return;
-  }
-
-  const hoveredRect = hovered.getBoundingClientRect();
-  const shouldInsertBefore = clientY < hoveredRect.top + hoveredRect.height / 2;
-  const parent = session.placeholder.parentNode;
-
-  if (!parent) {
-    return;
-  }
-
-  parent.insertBefore(session.placeholder, shouldInsertBefore ? hovered : hovered.nextSibling);
+// 拖拽期间锁定页面滚动（触摸端），松手后恢复
+function lockTouchScroll() {
+  document.addEventListener("touchmove", preventTouchScroll, { passive: false });
 }
 
-function finishSorting() {
-  const session = state.sortSession;
+function unlockTouchScroll() {
+  document.removeEventListener("touchmove", preventTouchScroll);
+}
 
-  if (!session) {
+function preventTouchScroll(event) {
+  event.preventDefault();
+}
+
+function suppressNextClick(card) {
+  const handler = (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+  };
+  card.addEventListener("click", handler, true);
+  window.setTimeout(() => card.removeEventListener("click", handler, true), 0);
+}
+
+function beginDrag(session, clientX, clientY) {
+  state.sortSession = session;
+  const rect = session.card.getBoundingClientRect();
+  session.offsetX = clientX - rect.left;
+  session.offsetY = clientY - rect.top;
+  session.homeRect = rect;
+
+  session.card.classList.add("is-dragging");
+  session.card.style.transition = "none";
+  session.card.style.pointerEvents = "none";
+  elements.serviceGrid.classList.add("is-sorting");
+
+  updateDrag(session, clientX, clientY);
+}
+
+function updateDrag(session, clientX, clientY) {
+  const dx = clientX - session.offsetX - session.homeRect.left;
+  const dy = clientY - session.offsetY - session.homeRect.top;
+  session.card.style.transform = `translate(${dx}px, ${dy}px) scale(1.03)`;
+
+  const hit = document.elementFromPoint(clientX, clientY);
+  const targetCard = hit?.closest(".service-card");
+
+  if (!targetCard || targetCard === session.card) {
     return;
   }
 
-  session.placeholder.before(session.card);
-  cleanupSortingSession(session);
+  if (!elements.serviceGrid.contains(targetCard)) {
+    return;
+  }
+
+  const targetRect = targetCard.getBoundingClientRect();
+  const insertBefore = clientX < targetRect.left + targetRect.width / 2;
+  reorderDraggedCard(session, targetCard, insertBefore);
+}
+
+function reorderDraggedCard(session, targetCard, insertBefore) {
+  const grid = elements.serviceGrid;
+  const siblings = [...grid.children].filter(
+    (node) => node.classList.contains("service-card") && node !== session.card
+  );
+
+  for (const sibling of siblings) {
+    sibling.style.transition = "none";
+    sibling.style.transform = "";
+  }
+  void grid.offsetHeight;
+
+  const firstRects = new Map(
+    siblings.map((sibling) => [sibling, sibling.getBoundingClientRect()])
+  );
+
+  if (insertBefore) {
+    grid.insertBefore(session.card, targetCard);
+  } else {
+    grid.insertBefore(session.card, targetCard.nextSibling);
+  }
+
+  for (const sibling of siblings) {
+    const first = firstRects.get(sibling);
+    const last = sibling.getBoundingClientRect();
+    const deltaX = first.left - last.left;
+    const deltaY = first.top - last.top;
+    sibling.style.transform = `translate(${deltaX}px, ${deltaY}px)`;
+  }
+  void grid.offsetHeight;
+
+  for (const sibling of siblings) {
+    sibling.style.transition = "";
+    sibling.style.transform = "";
+  }
+
+  session.card.style.transform = "none";
+  session.homeRect = session.card.getBoundingClientRect();
+  const dx = session.lastX - session.offsetX - session.homeRect.left;
+  const dy = session.lastY - session.offsetY - session.homeRect.top;
+  session.card.style.transform = `translate(${dx}px, ${dy}px) scale(1.03)`;
+}
+
+function endDrag(session) {
+  unlockTouchScroll();
+  session.card.classList.remove("is-dragging");
+  session.card.style.transition = "";
+  session.card.style.pointerEvents = "";
+  void session.card.offsetHeight;
+  session.card.style.transform = "";
+
+  for (const sibling of elements.serviceGrid.children) {
+    if (sibling.classList.contains("service-card") && sibling !== session.card) {
+      sibling.style.transition = "";
+      sibling.style.transform = "";
+    }
+  }
+
+  elements.serviceGrid.classList.remove("is-sorting");
 
   const nextOrder = [...elements.serviceGrid.children]
+    .filter((node) => node.classList.contains("service-card"))
     .map((node) => node.dataset.id)
     .filter(Boolean);
 
   if (orderChanged(session.originalOrder, nextOrder)) {
     const linkMap = new Map(state.links.map((item) => [item.id, item]));
     state.links = nextOrder.map((id) => linkMap.get(id)).filter(Boolean);
+    refreshCardIndices();
   }
 
   state.sortSession = null;
-  renderLinks();
 }
 
-function cancelSorting() {
-  const session = state.sortSession;
-
-  if (!session) {
-    return;
-  }
-
-  session.placeholder.before(session.card);
-  cleanupSortingSession(session);
-  state.sortSession = null;
-  renderLinks();
-}
-
-function cleanupSortingSession(session) {
-  session.card.classList.remove("dragging");
-  session.card.style.position = "";
-  session.card.style.top = "";
-  session.card.style.left = "";
-  session.card.style.width = "";
+function cancelDrag(session) {
+  unlockTouchScroll();
+  session.card.classList.remove("is-dragging");
+  session.card.style.transition = "";
+  session.card.style.transform = "";
   session.card.style.pointerEvents = "";
-  session.card.style.margin = "";
-  session.placeholder.remove();
+  elements.serviceGrid.classList.remove("is-sorting");
+  state.sortSession = null;
+  renderLinks();
+}
+
+function refreshCardIndices() {
+  const cards = [...elements.serviceGrid.children].filter((node) =>
+    node.classList.contains("service-card")
+  );
+
+  cards.forEach((card, indexValue) => {
+    const indexNode = card.querySelector(".service-index");
+    if (indexNode) {
+      indexNode.textContent = `#${String(indexValue + 1).padStart(2, "0")}`;
+    }
+  });
 }
 
 function orderChanged(previousOrder, nextOrder) {

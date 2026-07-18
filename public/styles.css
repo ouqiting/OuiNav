@@ -403,6 +403,8 @@ a:focus-visible {
   border: 1px solid var(--line);
   background: var(--surface);
   box-shadow: var(--shadow-1);
+  cursor: grab;
+  touch-action: pan-y;
   transition:
     transform 0.22s var(--ease),
     box-shadow 0.22s var(--ease),
@@ -414,6 +416,10 @@ a:focus-visible {
   transform: translateY(-3px);
   border-color: var(--line-strong);
   box-shadow: var(--shadow-2);
+}
+
+.service-main {
+  cursor: pointer;
 }
 
 .service-main {
@@ -577,29 +583,16 @@ a:focus-visible {
   }
 }
 
-.drag-handle {
-  cursor: grab;
-  touch-action: none;
-  user-select: none;
-}
-
-.drag-handle:active {
-  cursor: grabbing;
-}
-
 /* 拖拽排序状态 */
-.service-card.sorting-placeholder {
-  border-style: dashed;
-  border-color: var(--line-strong);
-  background: var(--surface-2);
-  box-shadow: none;
+.service-grid.is-sorting .service-card:hover {
+  transform: none;
 }
 
-.service-card.dragging {
+.service-card.is-dragging {
   z-index: 70;
-  opacity: 0.97;
+  cursor: grabbing;
+  border-color: var(--line-strong);
   box-shadow: var(--shadow-drag);
-  transition: none;
 }
 
 /* 新建卡片 */
@@ -1158,6 +1151,29 @@ a:focus-visible {
 
   .btn-sm {
     padding: 0 11px;
+  }
+}
+
+/* 触摸设备：放大可点目标，便于手指操作 */
+@media (pointer: coarse) {
+  .icon-btn {
+    width: 40px;
+    height: 40px;
+  }
+
+  .icon-btn.sm {
+    width: 34px;
+    height: 34px;
+  }
+
+  .icon-btn.sm .icon {
+    width: 16px;
+    height: 16px;
+  }
+
+  .service-actions {
+    gap: 4px;
+    padding: 4px;
   }
 }
 
